@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="fa"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SOBHAN.exe • Worlds on disk</title><meta name="description" content="پورتفولیوی تعاملی سبحان | Explore a pixel desk, short films, games and a pocket world.">
+<link rel="stylesheet" href="./style.css"><meta property="og:type" content="website">
+<meta property="og:url" content="https://sobhan-soltani.github.io/">
+<meta property="og:title" content="SOBHAN.exe | پورتفولیوی قابل‌بازی سبحان">
+<meta property="og:description" content="از پشت میز شروع کن. پرواز کن، رانندگی کن و از سفرت یک یادگاری بساز.">
+<meta property="og:image" content="https://sobhan-soltani.github.io/desk.png">
+<meta property="og:image:alt" content="یک اتاق پیکسلی در غروب با نمایشگر قدیمی، چراغ مطالعه و یک گربه">
+<meta property="og:image:width" content="1440"><meta property="og:image:height" content="864">
+<meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14" fill="none" stroke="currentColor" stroke-width="2.1"/></symbol>
+<symbol id="pen" viewBox="0 0 24 24"><path d="M2 19C5 4 17 0 11 11S4 26 15 13Q13 23 22 14" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="2"/></symbol>
+<symbol id="save" viewBox="0 0 24 24"><path d="M12 2v14m-6-6 6 6 6-6M3 16v5h18v-5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+</defs></svg>
+<section id="os">
+<canvas id="world"></canvas><div id="grain"></div>
+<div id="heads">
+<button id="logo" title="Home"><svg viewBox="0 0 20 20"><path fill="#ff754d" d="M1 1h15v2h2v2h1v14H1Z"/><path fill="#2c1931" d="M5 1h9v6H5zm0 10h10v8H5z"/><path fill="#ffce91" d="M10 1h2v4h-2zM6 12h8v6H6z"/></svg>SOBHAN<span>.exe</span></button>
+<div id="headActions"><button id="language">EN</button><button id="fast"><span data-p="مرور سریع" data-e="Quick view"></span><b>↗</b></button><button id="full" aria-label="Fullscreen"><svg viewBox="0 0 20 20"><path d="M2 7V2h5m6 0h5v5M2 13v5h5m6 0h5v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button></div>
+</div>
+<div id="home">
+<button id="start" class="key"><b>▶</b><span data-e="Start journey" data-p="شروع سفر"></span></button>
+<div id="dots"><span data-p="اتاق رو به چپ و راست بکش" data-e="Swipe to explore the room"></span></div>
+<div id="dock"></div>
+</div>
+<div id="caption" hidden></div>
+<div id="toolsBar" hidden></div>
+<div id="tipbox" hidden></div>
+<button id="escape" class="glass" hidden><span data-p="اتاق" data-e="Room"></span> <small>ESC</small></button>
+<div id="shade"></div>
+</section>
+<div id="reelBack" hidden><button class="glass" id="leave">← <span data-p="برگشت به اتاق" data-e="Back to desk"></span></button></div>
+
+<main hidden>
+<header><div class="flex"><div class="brand"><svg class="logo" viewBox="0 0 52 34"><path d="M11 1H51L43 10H3ZM11 12H49L41 21H3ZM9 23H47L39 32H1Z"/></svg>SOBHAN</div><span class="mono top">Interactive Portfolio</span></div>
+<nav><button id="lang" aria-label="English">EN</button><button id="index"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg><span data-fa="فهرست آثار" data-en="Work index"></span></button></nav></header>
+<section class="hero">
+<div class="copy">
+<div class="kicker"><span class="dot"></span>Interactive film strip &nbsp; / &nbsp; 01</div>
+<h1>Your line.<br><i>My reel<b>.</b></i></h1>
+<p class="intro" id="intro" dir="rtl"></p>
+<div class="tools">
+<button id="draw" class="primary"><svg viewBox="0 0 24 24"><use href="#pen"/></svg><span></span></button>
+<button id="print" class="link"><svg viewBox="0 0 24 24"><use href="#save"/></svg><span data-fa="پوستر من" data-en="My poster"></span></button>
+<button id="reset" class="link" hidden><span data-fa="بازنشانی" data-en="Reset"></span></button>
+</div></div>
+<div class="stage">
+<canvas id="art" tabindex="0" aria-label="Film sculpture"></canvas>
+<span class="mark tl">+</span><span class="mark tr">+</span><span class="mark bl">+</span><span class="mark br">+</span>
+<span class="mono" id="stamp"></span>
+<div id="tip"><svg viewBox="0 0 28 16" stroke="currentColor" stroke-width="1.7" fill="none"><path d="M1 8h26M7 2 1 8l6 6m14-12 6 6-6 6"/></svg><span data-fa="بکش یا روی قاب بزن" data-en="Drag or tap a frame"></span></div>
+<button id="motion" class="round"></button><span id="guide" hidden></span></div>
+</section>
+<div><div class="footer mono"><span>Selected works &nbsp; (<span id="workCount"></span>)</span><span>Film &nbsp;/&nbsp; Play &nbsp;/&nbsp; Pixel</span></div><div id="works"></div></div>
+</main>
+<dialog id="dialog"><div class="sheet"><div class="dc"><span id="dLabel" class="mono"></span><button id="close" class="round" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 5 14 14m0-14L5 19"/></svg></button></div>
+<div id="list"></div>
+<div id="viewer"><div id="frame"></div><div><span class="mono" id="kind"></span><h2></h2><p id="desc"></p></div></div>
+<div class="dc" id="steps"><button class="link" id="prev">← <span data-fa="قبلی" data-en="Previous"></span></button><button class="link" id="back" data-fa="همهٔ آثار" data-en="All works"></button><button class="link" id="next"><span data-fa="بعدی" data-en="Next"></span> →</button></div>
+<div id="posterBox"><img id="proof" alt="Poster"><a class="primary" id="download" download="Sobhan-Reel.png"><svg viewBox="0 0 24 24"><use href="#save"/></svg><span data-fa="ذخیرهٔ پوستر" data-en="Save poster"></span></a></div>
+</div></dialog>
+<section id="paper"></section>
+<script src="./projects.js"></script><script src="./app.js"></script></body></html>

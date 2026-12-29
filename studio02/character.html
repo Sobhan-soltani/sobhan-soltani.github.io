@@ -1,0 +1,857 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:">
+<title>Character Studio</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--paper:#11131c;--panel:#1b1f2b;--edge:#353944;--muted:#adb4c7;--gold:#ffca73}
+body{margin:0;background:var(--paper);color:#f1f3fc;font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:26px 26px 40px}
+header,.bar,footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header{border-bottom:1px solid var(--edge);padding-bottom:18px;margin-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,4vw,34px);letter-spacing:-.8px;font-weight:620}
+small,#info,figcaption,.tag{font:12px/1.5 Consolas,monospace;letter-spacing:1px;text-transform:uppercase;color:var(--muted)}
+.tag{color:var(--gold);font-weight:bold;letter-spacing:2.4px}h2{font-size:16px;font-weight:600}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 326px;gap:24px}
+figure{margin:0;min-width:0}.stage{position:relative;display:grid;place-items:center;background:#222631;border:1px solid var(--edge);border-radius:14px;overflow:hidden}
+.stage.light{background:#f1e9d7}.stage.grid{background:repeating-conic-gradient(#3a4051 0 25%,#2d3343 0 50%) 0/26px 26px}
+canvas{display:block;image-rendering:pixelated}
+#hero{width:min(100%,480px);height:auto;aspect-ratio:1}
+figcaption{margin:12px 0 14px}
+button,select{cursor:pointer;background:var(--panel);color:#ebeff8;border:1px solid var(--edge);border-radius:7px;padding:8px 12px;font:inherit;font-size:13px}
+button:hover,select:hover{border-color:#aaa}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold)}
+#angles{display:grid;grid-template-columns:repeat(8,1fr);gap:5px}
+#angles button{font:12px Consolas,monospace;min-width:0;padding:3px 0 6px;color:var(--muted)}
+#angles button[aria-pressed=true]{background:#312c29;border-color:var(--gold);color:var(--gold)}
+#angles canvas{width:100%;height:auto;margin:auto}
+aside{background:var(--panel);border-radius:14px;padding:18px 20px;align-self:start}
+aside p,footer{font-size:13px;color:var(--muted)}
+#swatches{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:12px 0 10px}
+input[type=color]{appearance:none;cursor:pointer;width:100%;height:30px;border:1px solid #ffffff32;background:transparent;border-radius:6px;padding:0;overflow:hidden}
+input::-webkit-color-swatch-wrapper{padding:0}input::-webkit-color-swatch{border:0}
+#layers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 15px}
+label{cursor:pointer;font-size:14px;display:flex;align-items:center;gap:6px;text-transform:capitalize}
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--gold)}
+hr{margin:17px 0;border:none;border-top:1px solid var(--edge)}
+select{max-width:100%}#solo{width:100%;margin-top:8px;background:var(--paper)}
+#outputs{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+#outputs button{padding:10px 4px}#save{grid-column:1/-1;background:var(--gold);color:#282012;font-weight:650}
+footer{margin-top:20px;border-top:1px solid var(--edge);padding-top:15px}
+@media(max-width:800px){.layout{grid-template-columns:1fr}main{padding:16px}#angles{grid-template-columns:repeat(4,1fr)}#angles canvas{max-width:78px}#hero{width:min(100%,384px)}}
+</style>
+<main>
+<header><div><div class="tag">Character Studio</div><h1 id="name"></h1></div><button id="reset">Reset edits</button></header>
+<div class="layout">
+<figure>
+<div class="stage" id="stage"><canvas id="hero" width="96" height="96" aria-label="Selected view"></canvas></div>
+<figcaption class="bar"><span id="info"></span><select id="bg" aria-label="Preview background"><option value="">Dark</option><option value="light">Light</option><option value="grid">Checkerboard</option></select></figcaption>
+<div id="angles" aria-label="Facing direction"></div>
+</figure>
+<aside>
+<div class="bar"><h2>Palette</h2><small id="color"></small></div>
+<div id="swatches"></div>
+<p>Select a color to change it across all views.</p>
+<hr>
+<div class="bar"><h2>Layers</h2><button id="all">Show all</button></div>
+<div id="layers"></div>
+<label for="solo">Inspect one part</label><select id="solo"><option value="">Full character</option></select>
+<hr>
+<div id="outputs"><button id="save">Save 8-view sheet</button><button id="single">Save view</button><button id="options">Save edits</button></div>
+<p style="margin-top:10px" id="message" role="status">PNGs keep transparency. Save edits keeps colors and layer choices in a small JSON file.</p>
+<button id="load" style="margin-top:10px">Load edits</button><input id="file" type="file" accept=".json" hidden>
+</aside>
+</div>
+<footer><span>Use ← and → to switch views. Hidden parts can be fully covered in some directions.</span><span>96 × 96 px per view</span></footer>
+</main>
+<script>
+"use strict";
+const model=(()=>{
+// Editable, browser-compatible character drawing primitives. No files, models or canvas required.
+const directions = ['S','SE','E','NE','N','NW','W','SW']
+const size=96, R=Math.round, lerp=(a,b,t)=>a+(b-a)*t
+const valid=(ok,message)=>{if(!ok)throw Error(message)}
+const surface=()=>new Map()
+function stroke(a,b,c,d,draw){
+ a=R(a);b=R(b);c=R(c);d=R(d)
+ const n=Math.max(1,Math.abs(c-a),Math.abs(d-b))
+ valid(n<1024,'Excessive line length')
+ for(let i=0;i<=n;i++)draw(R(lerp(a,c,i/n)),R(lerp(b,d,i/n)))
+}
+// Set up the drawing grid. All positions are local to origin, typically the waist.
+function studio({palette,shadow={},origin=[48,50],parts,pivot=[48,86],clips={},name,probe}){
+ const [X,Y]=origin,W=size,H=size
+ valid(typeof name==='string'&&name.trim()&&name.length<=100,'Choose a name')
+ valid([origin,pivot].every(p=>p.length===2&&p.every(v=>Number.isInteger(v)&&v>=0&&v<=96)),'Bad origin or pivot')
+ const validKey=k=>/^[a-z0-9][a-z0-9_-]{0,39}$/.test(k)&&!(/^(con|aux|prn|nul|com[0-9]|lpt[0-9]|constructor|prototype)$/.test(k))
+ valid(parts.length>=3&&parts.length<=40&&parts.every(validKey)&&new Set(parts).size===parts.length,'Expected 3-40 named, unique parts')
+ for(const [key,hex] of Object.entries(palette))valid(/^[!-~]$/.test(key)&&key!=='.'&&/^#[a-f0-9]{6}$/i.test(hex),'Bad swatch '+key)
+ valid(Object.keys(palette).length<=64,'Use a shared palette')
+ for(const [key,clip] of Object.entries(clips)){
+  valid(validKey(key)&&/^[a-z]/.test(key)&&!['preview','previews','views','frames','layers','joints','palette','actor'].includes(key),'Bad clip name')
+  valid(Array.isArray(clip.ms)&&clip.ms.length>=2&&clip.ms.length<=128&&clip.ms.every(v=>Number.isInteger(v)&&v%10===0&&v>=10&&v<=60000),'Supply frame holds in ms')
+  if(clip.directions)valid(clip.directions.length&&clip.directions.every(d=>directions.includes(d))&&new Set(clip.directions).size===clip.directions.length,'Bad clip directions')
+ }
+ function brush(map,x=0,y=0,flip=1,shade=0){
+  x=R(x);y=R(y)
+  valid((flip===1||flip===-1)&&Number.isInteger(shade)&&shade>=0&&shade<=12,'Bad flip or shade')
+  function dot(k,a,b){
+   if(k==='.'||k===' ')return
+   const u=x+flip*R(a)+X,v=y+R(b)+Y
+   valid(u>=0&&u<W&&v>=0&&v<H,'Outside cell '+[u,v])
+   for(let i=0;i<shade;i++)k=shadow[k]??k
+   valid(Object.hasOwn(palette,k),'Missing color '+k)
+   map.set(v*W+u,k)
+  }
+  function row(k,a,b,j){a=R(a);b=R(b);valid(Math.abs(a-b)<1024,'Bad row');for(let i=Math.min(a,b);i<=Math.max(a,b);i++)dot(k,i,j)}
+  // Small native detail clusters are editable by hand. Never accept full views as stamps.
+  function stamp(a,b,art){
+   valid(art.length<=32&&art.every(s=>typeof s==='string'&&s.length<=32),'Use stamps only for small details')
+   art.forEach((s,j)=>[...s].forEach((k,i)=>dot(k,a+i,b+j)))
+  }
+  function line(k,...pts){
+   valid(pts.length%2===0&&pts.length>=4&&pts.every(Number.isFinite),'Invalid points')
+   for(let i=0;i<pts.length-2;i+=2)stroke(...pts.slice(i,i+4),(u,v)=>dot(k,u,v))
+  }
+  function poly(k,...pts){
+   const xy=pts.map(R),ys=xy.filter((_,i)=>i%2)
+   valid(ys.length>=3&&ys.every(y=>Math.abs(y)<1024),'Bad polygon')
+   for(let v=Math.min(...ys);v<=Math.max(...ys);v++){
+    const xs=[]
+    for(let i=0,j=xy.length-2;i<xy.length;j=i,i+=2){
+     if((xy[i+1]>v)!=(xy[j+1]>v))xs.push(lerp(xy[i],xy[j],(v-xy[i+1])/(xy[j+1]-xy[i+1])))
+    }
+    xs.sort((a,b)=>a-b)
+    for(let j=1;j<xs.length;j+=2)row(k,xs[j-1],xs[j],v)
+   }
+   line(k,...xy,xy[0],xy[1])
+  }
+  return {dot,row,line,stamp,poly}
+ }
+ function add(base,part,edging='#'){
+  if(edging)for(const p of part.keys()){
+   valid(p%W>0&&p%W<W-1&&p>=W&&p<W*(H-1),'No room for outline')
+   for(const d of [1,-1,W,-W])if(!part.has(p+d))base.set(p+d,edging)
+  }
+  for(const [p,k] of part)base.set(p,k)
+ }
+ function layer(base,x,y,flip,shade,fn,border='#'){
+  const part=surface();fn(brush(part,x,y,flip,shade),part);add(base,part,border)
+ }
+ function actor(draw){
+  // render() is stateless. pose is available to the character's own joint solver.
+  function render(direction='S',clip='views',frame=0,{palette:changes={},hide=[],pose={},tints={}}={}){
+   const d=directions.indexOf(direction),f=clip==='views'?-1:frame
+   valid(d>=0&&Number.isInteger(frame)&&frame>=0&&(clip==='views'?frame===0:frame<clips[clip]?.ms?.length&&(clips[clip].directions??directions).includes(direction)),'Unknown frame')
+   const layers=parts.map(surface),pins={},angle=d*Math.PI/4
+   const pin=(key,x,y)=>{
+    valid(/^[a-zA-Z][a-zA-Z0-9_-]{0,39}$/.test(key)&&!Object.hasOwn(pins,key),'Invalid or duplicate pin '+key)
+    const point=[X+R(x),Y+R(y)]
+    valid(point.every(v=>v>=0&&v<=size),'Joint outside cell '+key)
+    pins[key]=point
+   }
+   const meta=draw({d,direction,clip,f,pose,pin,layers,byName:Object.fromEntries(parts.map((k,i)=>[k,layers[i]])),
+     view:Math.min(d,8-d),mirror:d>4?-1:1,fx:Math.sin(angle),fz:Math.cos(angle)})??{}
+   const rgba=new Uint8ClampedArray(W*H*4),planes={}
+   for(const key of [...hide,...Object.keys(tints)])valid(parts.includes(key),'Unknown part '+key)
+   for(const [i,key] of parts.entries()){
+    const pix=planes[key]=new Uint8ClampedArray(rgba.length)
+    if(hide.includes(key))continue
+    const swatches={...palette,...changes,...tints[key]}
+    for(const [p,c] of layers[i]){
+     const hex=swatches[c]
+     valid(/^#[a-f0-9]{6}$/i.test(hex)&&Object.hasOwn(palette,c),'Invalid color '+c)
+     valid(Number.isInteger(p)&&p>=0&&p<W*H,'Invalid coordinate')
+     const value=parseInt(hex.slice(1),16),j=p*4
+     pix[j]=rgba[j]=value>>>16;pix[j+1]=rgba[j+1]=(value>>>8)&255;pix[j+2]=rgba[j+2]=value&255;pix[j+3]=rgba[j+3]=255
+    }
+   }
+   return {rgba,planes,pins,meta}
+  }
+  return {name,parts,origin,pivot,palette,clips,directions,probe,render}
+ }
+ return {brush,layer,add,actor}
+}
+
+return (()=>{
+// Crimson Knight. Original joint animation and native drawing routines, adapted to Character Studio.
+
+const abs=Math.abs, X=48, Y=50
+// Steel 0..7, joints i/n/v, gold b/g/y/u, cloth k/d/r/c/f/p, leather m/t/l.
+const palette={
+ '#':'#130f20','i':'#211d36','n':'#303150','v':'#47496b',
+ '0':'#343451','1':'#4c4e71','2':'#666e95','3':'#8a95b8',
+ '4':'#afbddd','5':'#d1dff5','6':'#edf6ff','7':'#fffffc',
+ 'b':'#854228','g':'#cb762b','y':'#ffbd48','u':'#fff1a2',
+ 'k':'#490e29','d':'#800e2c','r':'#bb1431','c':'#e72337',
+ 'f':'#ff473e','p':'#ff7960','m':'#472337','t':'#81402f','l':'#b8673a'
+}
+
+const shadow={'7':'5','6':'4','5':'3','4':'2','3':'1','2':'0','1':'0','0':'i',v:'n',n:'i',u:'y',y:'g',g:'b',f:'c',c:'r',r:'d',d:'k',l:'t'}
+
+const parts=['01-cape-behind','02-leg-far','03-leg-near','04-arm-behind','05-torso','06-cape-over','07-arm-other','08-collar-behind','09-arm-near','10-collar-over','11-helmet']
+
+const clips={"walk":{"ms":[80,90,80,80,90,80,80,90,80,80,90,80],"loop":true}}
+const {actor,brush,layer,add}=studio({name:'Crimson Knight',parts,palette,shadow,clips,origin:[X,Y],pivot:[48,84],probe:{leftHand:[5,-3]}})
+const motion={
+  // Left heel lands on 0, right on 6. Opposite hand follows a shallow arc.
+  sole:[12,8,4,0,-4,-8,-12,-12,-8,-2,5,10],
+  lift:[0,0,0,0,0,0,0,3,6,6,5,2],
+  knee:[7,6,4,2,0,-2,-3,-1,3,8,10,9],
+  flex:[0,1,2,1,0,-1,0,1,2,1,0,-1],
+  hand:[-11,-11,-8,-3,4,11,15,15,11,5,0,-7],
+  elbow:[-8,-8,-7,-4,-1,3,6,6,4,1,-3,-6],
+  shoulder:[-2,-2,-1,0,1,2,2,2,1,0,-1,-2],
+  weight:[0,1,1,1,1,0,0,-1,-1,-1,-1,0],
+  trail:[0,-1,-2,-3,-2,-1,0,2,3,3,2,1],
+  tailY:[-1,-1,0,1,1,0,-1,-1,0,1,1,0]
+}
+function makePose(d,frame){
+ const moving=frame>=0,t=moving?frame:0,a=d*Math.PI/4
+ const fx=Math.sin(a),fz=Math.cos(a),mirror=d>4?-1:1,view=d<=4?d:8-d
+ const value=(name,phase=t)=>moving?motion[name][phase]:0
+ const weight=value('weight'),cx=R(weight*fz),cy=value('flex')
+ const ctx={d,t,moving,view,mirror,fx,fz,cx,cy,value}
+ const limbs=[-1,1].map(side=>{
+  const k=(t+(side===1?0:6))%12
+  const v=key=>value(key,k)
+  const far=-fx*side < -0.1
+  const x=(offset,fwd)=>R(fz*side*offset+fx*fwd)
+  const z=(offset,fwd)=>R(-fx*side*offset*.23+fz*fwd*.34)
+  const rest=!moving&&view===2?(far?-5:2):0
+  const shoeX=x(moving?6:8,v('sole')+rest), floor=33+z(moving?6:8,v('sole')), shoeY=floor-v('lift')
+  const kneeX=x(moving?6:7,v('knee')+rest*.65)+cx
+  const kneeY=15+R((cy-v('lift'))*.64)+z(6,v('knee'))+(moving?[1,0,0,0,0,0,1,1,0,-1,-1,0][k]:0)
+  const hipX=x(5,0)+cx,hipY=cy+4+z(4,0)
+  const sx=x((view===1||view===3)?14:13,v('shoulder'))+cx,sy=cy-15+R(z(12,v('shoulder'))*.6)-R(abs(v('shoulder'))*.45)
+  const ex=x(16,moving?v('elbow'):-1)+cx,ey=cy-5+R(z(13,v('elbow'))*.54)-R(abs(v('elbow'))*.18)
+  const reach=v('hand')
+  const hx=x(16-R(Math.max(0,reach)*.16),moving?reach:2)+cx
+  const lift=reach>0?R((reach**2)*.030):R((reach**2)*.016)
+  const hy=cy+6+R(z(13,reach)*.18)-lift
+  return {side,k,far,shoeX,shoeY,kneeX,kneeY,hipX,hipY,sx,sy,ex,ey,hx,hy,v,floor}
+ })
+ return {...ctx,limbs:limbs.sort((a,b)=>a.far===b.far?a.v('sole')*fz-b.v('sole')*fz:b.far-a.far)}
+}
+
+// Helmet. Five different skull and visor projections. Reflections follow the light.
+function helm(pic,o){
+ const {view:q,mirror:m,cx,cy,fx,value,t,moving}=o
+ const x=cx+R(fx*(moving?2:1)),y=(moving?[0,1,1,1,0,-1][t%6]:cy)-35
+ const crest=q===0?-1:q===4?1:-m
+ const dy=value('tailY'),swing=value('trail')
+ const length=[13,16,18,15,12][q]+(moving?2:0)
+ const dx=length+(q===0||q===4?R(swing*.62):R(-dy*.6))
+ function plume(dst){
+  layer(dst,x,y,crest,0,({poly,line,dot,row})=>{
+    const u=dx,v=[4,4,5,4,4][q]+dy
+    const mid=R(u*.63),end=R(u*.82)
+    poly('k',-1,-2,-2,-4,0,-6,2,-7,6,-7,mid,-5,end,v-2,u,v-1,u+2,v-3,u+2,v,u,v+2,u-4,v+2,mid-2,v,6,0,4,-1,2,-1)
+    poly('r',-1,-3,-1,-6,2,-7,6,-7,mid,-5,end,v-2,u,v-1,u+1,v-1,u,v+1,u-4,v+1,mid-1,v-2,7,-2,4,-3,1,-2)
+    poly('c',-1,-5,1,-7,6,-7,mid,-5,end,v-2,u,v-1,u-2,v,end-1,v-1,mid-1,-2,7,-4,4,-5,1,-4)
+    line('f',0,-5,2,-7,6,-7,mid,-5,end,v-3)
+    line('f',1,-4,4,-5,7,-5,mid-1,-3)
+    line('d',2,-2,5,-3,mid-2,-1,end-1,v+1)
+    row('p',3,5,-7);dot('f',u,v-1);line('c',u-3,v,u-1,v,u+1,v-1)
+  })
+  layer(dst,x,y,1,0,({stamp})=>stamp(-2,-3,['.gyy.','byuyg','byygg','bggbb']))
+ }
+ if(q<3)plume(pic)
+ layer(pic,x,y,1,0,({stamp,row,poly,line,dot})=>{
+   stamp(-9,0,[
+    '......3444443......',
+    '....45666655543....',
+    '...4567777544443...',
+    '..456777654444333..',
+    '.34567765444433332.',
+    '.34455544444333322.',
+    '2344444444333322221',
+    '2333343333332222211',
+    '1222233332222211110',
+    '0122222222211111100',
+    '.01222222211111100.',
+    '.01122222221111100.',
+    '..011222222211110..',
+    '..001111222222100..',
+    '...0011111111000...',
+    '....00000000000....'])
+   if(q===0){
+     stamp(-1,0,['475','475','575','574','574','574','575','465'])
+     line('5',-7,7,-3,7,-2,6,-1,6);row('4',1,6,7)
+   }else if(q===1||q===3){
+     const k=q===1?m:-m
+     line('2',1*k,0,4*k,2,6*k,5,6*k,7)
+     line('6',2*k,0,5*k,2,7*k,5,7*k,7)
+     line('4',3*k,0,6*k,2,8*k,5)
+   }else if(q===2){
+     line(m>0?'5':'7',5*m,1,8*m,4,9*m,7)
+   }else{
+     row('3',-8,7,8);row('1',-8,8,9)
+     row('2',-6,5,14);row('3',-4,4,14)
+     line('2',-1,0,-1,8);line('5',0,0,0,8);line('4',0,10,0,14)
+   }
+ })
+ const pivot=(xpos,flip=1)=>layer(pic,x+xpos*m,y+9,flip,0,({stamp})=>stamp(-1,-1,['gyg','uyg','ggb']), '0')
+ if(q===0){
+  layer(pic,x,y,1,0,({poly,line,stamp,row,dot})=>{
+   poly('#',-8,8,-5,7,0,7,6,7,8,8,7,13,0,18,-7,13)
+   stamp(-8,6,[
+    '....567777765....',
+    '.5677#######7654.',
+    '67#############53',
+    '35#############32',
+    '346###########421',
+    '.3457#######5431.',
+    '.235677###654321.',
+    '.123145777432321.',
+    '..13#34#6#3#2#1..',
+    '...3#34#6#3#2#...',
+    '....134#5#321....',
+    '.....1245321.....',
+    '.......352.......'])
+   line('i',-7,8,-2,9,2,9,7,8);row('#',-6,6,8);line('2',-7,11,-7,13,-5,15);line('1',7,11,7,13,6,14)
+   line('5',0,12,0,17);dot('7',0,12);for(let i of [-1,1]){line('#',i*2,13,i*2,16);line('#',i*5,12,i*5,14);dot('4',i*4,12);dot('6',i*6,10)}
+  })
+  pivot(-9);pivot(9)
+ }else if(q===1){
+  layer(pic,x,y,m,0,({poly,line,stamp,row,dot})=>{
+   poly('#',-4,8,2,7,8,7,9,9,9,12,6,18,0,16,-4,13)
+   line('5',-9,8,-6,8)
+   line('4',-4,8,1,6,6,6,9,7)
+   line('7',-3,8,1,7,5,7,7,6);row('5',8,9,7)
+   poly('2',-4,9,-1,11,5,12,7,12,10,11,8,15,6,18,3,17,-2,15,-4,13)
+   poly('3',-4,9,0,11,6,12,5,17,1,16,-3,13)
+   line('4',-3,10,0,12,5,13,5,16);line('6',-3,9,0,11,5,12,7,12,10,11)
+   line('7',2,11,6,11,9,10);line('6',6,12,6,17)
+   line('1',8,13,7,16);line('1',-3,13,0,16,4,17)
+   for(const [a,b] of [[-2,12],[1,13],[4,13]])line('#',a,b,a,b+2)
+   dot('5',6,18);dot('4',7,17)
+  })
+  pivot(-5)
+ }else if(q===2){
+  layer(pic,x,y,m,0,({poly,row,line,dot})=>{
+   row('3',-9,0,8);row('1',-8,0,9)
+   poly('#',0,8,4,7,10,7,9,8,9,10,11,11,11,12,8,17,3,15,0,12)
+   line('5',0,8,4,6,9,6,10,7)
+   row('6',5,8,6)
+   poly('2',0,9,3,11,11,11,10,14,8,17,2,14)
+   poly('3',0,9,5,11,11,11,10,13,8,16,3,14)
+   line('1',1,12,3,14,8,17);line('5',0,9,3,11,8,12,10,12)
+   line('7',1,9,5,10,10,10,11,11)
+   line('5',11,12,9,15)
+   for(let i=0;i<3;i++)line('#',3+i*2,12+(i?1:0),3+i*2,13+i)
+   dot('4',8,16)
+  })
+  pivot(-1)
+ }else if(q===3){
+  layer(pic,x,y,m,0,({row,line,poly,dot})=>{
+    row('2',-9,6,8);row('1',-8,5,9)
+    poly('1',5,9,8,8,10,9,10,11,8,15,5,13)
+    line('4',6,9,10,10);line('5',6,9,9,9)
+    line('#',8,11,8,13);dot('2',6,12)
+  })
+  pivot(5)
+ }else{
+  pivot(-9);pivot(9)
+ }
+ if(q>=3)plume(pic)
+}
+
+
+// Tapering steel surface, one row at a time. The bright ridge follows the joint.
+function plate(pic,x0,y0,x1,y1,r0,r1,shade=0,rim=false,reverse=false){
+ layer(pic,0,0,1,shade,({row,dot,line})=>{
+   const j0=R(y0),j1=R(y1)
+   for(let j=j0;j<=j1;j++){
+     const t=(j-j0)/(j1-j0||1),r=lerp(r0,r1,t)
+     const x=lerp(x0,x1,t),a=R(x-r),b=R(x+r),c=R(x-r*.25)
+     row('2',a,b,j)
+     row('3',a,b-2,j)
+     if(j<j0+2){row('1',a,b,j);row('2',a+1,b-2,j)}
+     else if(j<j1){
+       row('4',a+1,c,j);dot((reverse?'4':j-j0<6?'6':'5'),c,j);if(t<.55&&!reverse)dot('5',c+1,j); if(t>.77)dot('2',a+1,j)
+       if(j-j0===2&&!reverse)dot('7',c+1,j)
+       dot('1',b,j)
+       if(t<.7)dot('3',b-1,j)
+     }else{row('1',a,b,j);row('4',a+1,c,j)}
+     if(rim&&(j===j0+1||j===j0+2)){
+       row(j===j0+1?'4':'1',a,b,j);if(j===j0+1)row('6',a+1,c,j)
+     }
+   }
+ })
+}
+function leg(pic,o,l){
+ const {view:q,mirror:m,moving}=o
+ const {k,side,shoeX:ax,shoeY:ay,kneeX:kx,kneeY:ky,hipX:hx,hipY:hy}=l
+ const far=l.far||(!moving?false:(q===4||q===0)&&o.fz*l.v('sole')< -3)
+ const shade=far?1:0
+ const rear=q>=3, profile=q===2
+ const turned=q===0||q===4,orient=turned?(q===0?side:-side):m
+ const stride=moving?k:-1
+ const toe=([0,1,5,6,7,8,11].includes(stride)?(stride===0||stride===11?-1:stride>=5&&stride<=8?1:0):0)
+ const heel=toe===1?(stride===7||stride===8?3:stride===5?1:2):0
+ const h=ay-5-heel
+ const width=profile?3:4
+ // Dark padded breeches. A little reflected light on the outward fold.
+ layer(pic,0,0,1,shade,({poly,line})=>{
+    poly('i',hx-4,hy,hx+4,hy,kx+width,ky+1,kx-width,ky+1)
+    poly('n',hx-4,hy+1,hx+1,hy,kx+2,ky-1,kx-2,ky+1,kx-width,ky-1)
+    line('v',hx-3,hy+3,kx-3,ky-2,kx,ky-3)
+    line('0',kx-2,ky-3,kx,ky-4,kx+2,ky-4)
+ })
+ // Articulated boot. Heel and toe heights change independently at takeoff and landing.
+ layer(pic,ax,ay-1,orient,shade,({stamp,row,line,dot,poly})=>{
+    const reach=turned?5:(profile?8:q===1?7:6)
+    const back=turned?3:profile?4:3
+    const off=toe===-1?-2:0
+    const top=-5-heel
+    poly('i',-back,top+2,-2,top,2,top,reach-1,-3+off,reach,-2+off,reach,off,2,off,-back,-heel)
+    if(!rear){
+      poly('2',-back,top+2,-2,top,2,top,reach-1,-3+off,reach,-2+off,reach,-1+off,reach-4,-1+off,-back,-heel-1)
+      line('0',-back,top+2,-back+1,-heel-1,1,-1+off,reach,-1+off)
+      line('1',-1,top+2,1,top+2,reach-3,-3+off)
+      line('5',-2,top+1,1,top+1,3,top+2)
+      line('4',-2,-3-heel,1,-3-heel)
+      line('4',reach-4,-3+off,reach-1,-3+off,reach,-2+off)
+      row('3',reach-5,reach-1,-2+off);row('2',reach-4,reach-1,-1+off)
+      row('6',reach-4,reach-2,-3+off);row('5',reach-4,reach-3,-2+off)
+      dot('7',reach-3,-3+off)
+    }else{
+      poly('1',-back,top+2,-2,top,2,top,reach,-2+off,reach,-1+off,-back,-1-heel)
+      poly('2',-back,top+2,0,top,2,top+2,1,-2-heel,-back,-2-heel)
+      row('3',-2,1,top+1);row('4',-2,0,top+2)
+      if(q===3){row('3',3,reach-1,-3+off);dot('5',reach-2,-3+off)}
+    }
+ })
+ plate(pic,kx,ky+1,ax,h,4.1,2.3,shade,false,rear)
+ layer(pic,ax,h,1,shade,({stamp})=>stamp(-3,-1,['.34532.','4576432','2111121']), '0')
+ layer(pic,kx,ky,1,shade,({stamp,line,dot,row})=>{
+    if(q===0||q===1){
+      stamp(-4,-4,[
+        '...45....','..56765..','.5675543.','456744332',
+        '345633321','234532211','.1242110.','..12310..','...010...'
+      ])
+      if(q===1){
+        line('5',0,-3,3,-1,4,0);line('6',-2,-2,0,-4,2,-3)
+        line('4',1,-2,1,2);line('1',-4,0,-2,2,0,3)
+      }
+    }else if(q===2||q===3){
+      stamp(-4,-3,['..34554..','.4566543.','345443332','233332211','122222110','.0111100.','...00....'])
+      line('1',-4*m,-1,-2*m,1,0,1)
+      line('4',2*m,-1,3*m,1)
+      dot('y',-2*m,0)
+      if(q===3)row('0',-3,1,1)
+    }else{
+      stamp(-4,-2,['.2321122.','334212221','210nnn012','21iniii11','.0111100.'])
+    }
+ })
+}
+function finger(pic,o,l,shade){
+ const handSide=Math.sign(l.hx-o.cx)||o.mirror
+ const dir=o.view<2?handSide:o.view===2?-o.mirror:-handSide
+ layer(pic,l.hx,l.hy,dir,shade,({stamp,line,dot})=>{
+  stamp(-3,-3,[
+   '.344431','4676552','4554432','3233210','3142301','.22110.','..000..'
+  ])
+  if(o.view<3){
+   dot('4',-3,0);dot('5',-3,1);dot('3',-4,1);dot('2',-4,2)
+   line('1',-2,-1,-1,1);dot('4',0,1);dot('3',2,1)
+  }else{line('4',-2,-1,2,-1);line('1',-2,1,1,1)}
+ })
+}
+function arm(pic,o,l){
+ const {sx,sy,ex,ey,hx,hy,side,far}=l, shade=far?1:0
+ const q=o.view,m=o.mirror
+ layer(pic,0,0,1,shade,({poly,line})=>{
+   poly('i',sx-4,sy,sx+4,sy,ex+3,ey+2,ex-3,ey+2)
+   poly('n',sx-4,sy,sx+2,sy,ex+2,ey-1,ex-2,ey+1,ex-3,ey+1)
+   line('v',ex-3,ey-1,ex-1,ey-2,ex+2,ey-2)
+ })
+ const forearm=surface(),cuffX=R(lerp(ex,hx,.22))
+ if(abs(hx-ex)>4){
+   // Diagonal vambrace on the large swing.
+   const k=Math.sign(hx-ex)
+   layer(forearm,ex,ey,k,shade,({poly,line,row})=>{
+     const u=abs(hx-ex),v=hy-ey
+     poly('1',-2,2,1,-3,u+1,v-3,u-2,v+2,-2,4)
+     poly('3',0,1,1,-2,u+1,v-3,u-2,v)
+     line('4',1,-1,u,v-3);line('6',1,0,u-2,v-3)
+     line('2',0,3,u-3,v)
+   })
+ }else plate(forearm,ex,ey+1,hx,hy-2,3.4,2.5,shade)
+ layer(forearm,cuffX,ey+2,1,shade,({stamp})=>stamp(-4,-2,[
+   '..233321.','.45665432','356765432','244433221','.1100011.']))
+ finger(forearm,o,l,shade)
+ // Pauldrons. Articulated lower lame underneath the domed cap.
+ const outer=Math.sign(sx-o.cx)||m
+ layer(pic,R(lerp(sx,ex,.45)),sy+5,1,shade,({stamp})=>{
+   stamp(-5,-3,['..2222211..','.234543321.','.457654321.','35665543221','23433322211','byyygggggbb','.bbbbb0000.'])
+ })
+ const p=surface()
+ if(q===0||q===4||far){
+   const dir=outer
+   const {stamp,line,row,dot}=brush(p,sx,sy,dir,shade)
+   stamp(-6,-6,[
+    '.byyygbb.....',
+    'gyug44332....',
+    'yg46555433...',
+    'g4677765433..',
+    '356776544332.',
+    '345654443322.',
+    '2334443333221',
+    '1223333222111',
+    '11bggggggyuyg',
+    '.gyyygggbbb..',
+    '..ggbb.......'
+   ])
+   if(dir<0){
+     row('4',2,4,-2);row('6',1,3,-3);row('7',1,2,-3)
+     row('3',-4,-2,-1);dot('2',-5,-2)
+   }
+ }else{
+   const {stamp,row,line,dot}=brush(p,sx,sy,1,shade)
+   stamp(-7,-6,[
+    '.....ggygb.....',
+    '...byg4454gb...',
+    '..gy45554432b..',
+    '.by4677754332b.',
+    '.g457776543321.',
+    'g34566544332211',
+    '234444333322111',
+    '22333322221111b',
+    'ggyyyyyyggggbb.',
+    'bbggbbbgggbyg..',
+    '..........bb...'
+   ])
+   if(m<0)line('y',5,-3,6,-1,6,1)
+   if(q===2){row('4',-4,2,0);line('y',-7,2,-4,1,3,1,7,2);row('g',-5,5,2)}
+ }
+ add(pic,p)
+ add(pic,forearm,null)
+}
+
+
+// Each stripe across the cloth follows a separate curved path, ending on a wavy hem.
+// The outer fabric wraps around a much darker lining in the frontal views.
+function mantle(pic,o){
+ const {view:q,mirror:m,cx,cy,t,value,moving}=o
+ const top=-19, bottom=[24,23,24,21,21][q]-(moving?[0,0,1,3,2][q]:0), len=bottom-top
+ const swing=value('trail'),beat=value('tailY'),billow=moving?[1,0,-1,-2,-1,1,2,1,0,-1,0,1][t]:0
+ const part=surface(), b=brush(part,cx,cy,m,0)
+ const wav= (t0)=>Math.sin(t0*Math.PI*2)
+ const amp=moving?1:0
+ const left=[-12,-13,-7,-12,-12][q],right=[12,8,-3,7,12][q]
+ const L=[-27,-29,-29,-30,-24][q]-(moving?[0,4,7,5,1][q]:0)
+ const U=[25,14,-6,7,24][q]-(moving?[0,3,3,7,0][q]:0)
+ const lag=(q===0||q===4?swing:R(swing*.5))
+ const edge=(u,t0)=>{
+    const a=lerp(left,right,u),z=lerp(L,U,u)
+    const e=t0*(q===2?.75:.6)+t0*t0*(q===2?.25:.4)
+    const wave=amp*1.15*wav(.5+t/12-t0*.56+u*.7)*t0
+    return lerp(a,z,e)+t0*t0*lag+2*wav(t0*1.13+amp*.10*wav(t/12-u*.5))*t0*(q===0||q===4?1-u*2:1)+wave-2.2*Math.sin(t0*3.14)*(q===0||q===4?(u*2-1):.65)-billow*t0*(q===2?1:.5)
+ }
+ const folds=[3,2.6,1.4,2.3,3.1][q]
+ const hem=u=>{
+   const drag=q===2?4.3*(1-u):q===3||q===1?3.1*(1-u):0
+   return bottom-drag-(moving?1.5*(1-u):0)+1.2*wav(u*folds-.12)+.65*wav(u*2.1+.21)+beat*.7+amp*1.45*wav(t/12+.5*u+.15)-Math.abs(u-.5)*2
+ }
+ for(let j=top;j<=bottom+6;j++){
+   const s=(j-top)/len
+   const a=edge(0,Math.min(1,s)),z=edge(1,Math.min(1,s))
+   for(let x=R(a);x<=R(z);x++){
+     const u=Math.max(0,Math.min(1,(x-a)/(z-a)))
+     const h=R(hem(u))
+     if(j>h)continue
+     const w=u+amp*.034*wav(s*.8-t/12+u)*s+.028*wav(s*.6+u)
+     const front=q<2, side=q===2
+     const center=.5+(q===3?.10:0)
+     const ridge=wav(w*folds-.05+s*.09)+.30*wav(2*w*folds+.15)
+     let tone=0
+     if(front){
+       const rim=Math.min(u,q===0?1-u:2)
+       tone=(rim<.065?3:rim<.1?2:rim<.15?0:ridge>.35?1:0)
+       if(q===1&&u<.45*s+.08)tone=ridge>.5?3:ridge>-.3?2:1
+       if(rim<.025)tone=2;if(q===0&&rim<.20*s&&rim>.105)tone=1
+     }else{
+       tone=(ridge>.5?3:ridge>-.40?2:1)
+       if(side)tone=(ridge>.7?4:ridge>-.4?3:ridge>-.8?2:1)
+       const r=abs(w-center)
+       if(s<.28-r*.28)tone=0
+       else if(s<.45-r*.64)tone=1
+       else if(s<.64-r*.92)tone=3
+       else if(s<.79-r*1.65)tone=2
+       if(u<.03||u>.97)tone=Math.max(1,tone-1)
+       if((s>.55&&s<.9)&&ridge>.96)tone=4
+     }
+     let k='kdrcf'[tone]
+     if(h-j===0)k=tone<2?'b':tone===2?'g':'y'
+     if(h-j===1)k=tone<2?'g':tone===2?'y':tone===3?'y':'u'
+     if(h-j===2&&tone<=1)k='d'
+     b.dot(k,x,j)
+   }
+ }
+ add(pic,part)
+}
+function body(pic,o){
+ const {view:q,mirror:m,cx,cy}=o
+ const diag=q===1||q===3, side=q===2, rear=q>=3
+ const width=side?7:diag?8:9
+ layer(pic,cx,cy,m,0,({poly,row,line,dot,stamp})=>{
+   const w=width
+   poly('0',-w-2,-17, w+2,-17,w,-8,w-2,0,w,7,2,10,-w,7,-w+1,0,-w,-7)
+   if(side){
+     poly('2',-3,-16,9,-16,10,-10,7,-5,6,-2,-2,-2)
+     poly('4',3,-13,9,-12,9,-9,7,-7,6,-6,1,-7)
+     row('6',4,8,-11);row('5',3,8,-10)
+     line('1',1,-4,5,-4,7,-6)
+   }else{
+     const c=diag?5:0
+     poly('2',-w-1,-15,w+1,-15,w,-9,w-2,-5,c,-2,-w+2,-5,-w,-9)
+     poly('3',-w,-15,w,-14,w,-10,c,-6,-w+1,-9)
+     poly('4',-w+1,-14,w,-14,w-2,-11,c,-8,-w+3,-11)
+     poly('5',-w+3,-14,w-2,-14,c,-9,c-3,-11)
+     line('6',c-4,-12,c,-10,c+2,-11)
+     line('4',c,-10,c,-4)
+     line('1',-w+1,-7,c,-3,w-1,-7)
+     line('3',-w+2,-5,c,-2,w-2,-5)
+     row('5',c-2,c,-10)
+     dot('7',c-2,-11)
+   }
+   // Fauld and the dark undersuit behind the side tassets.
+   poly('i',-w+1,0,w-1,0,w+(side?0:2),7,3,9,0,10,-w-2,7)
+   poly('1',-w+2,1,w,1,w,6,diag?5:0,10,-w,7)
+   line('2',-w+1,3,0,5,w-1,4)
+   const c=side?6:diag?4:0
+   if(side){
+     poly('2',3,2,7,2,7,6,6,8,4,7);line('4',6,3,6,6);line('1',2,4,3,7,6,8)
+   }else if(!rear){
+     poly('3',c-3,1,c+3,1,c+3,7,c,11,c-4,7)
+     line('1',c-3,3,c-3,7,c,10)
+     line('2',c+3,3,c+3,7,c+1,9)
+     line('6',c,3,c,9);dot('4',c,10)
+   }
+ })
+ const bpos=side?7:diag?4:0
+ for(const s of [-1,1]){
+   if((diag||side)&&s===1)continue
+   const xx=(side?0:diag?-4:s*7)
+   layer(pic,cx+xx*m,cy+3,s*m,0,({stamp})=>stamp(-3,-1,[
+     '1222221.','1345432.','b4533321','by443222',
+     '.g111000','.b345432','..g34332','..by2221','...bggb.'
+   ]))
+ }
+ layer(pic,cx,cy,m,0,({poly,row,stamp,dot})=>{
+   const w=width-1
+   row('m',-w,w,-2);row('t',-w,w,-1);row('t',-w,w,0);row('m',-w,w,1)
+   row('l',-w+1,-w+4,-1);dot('l',-w+2,0);if(q===0||q===1){row('m',-6,-5,-1);row('m',-6,-5,0);dot('l',-6,-1);dot('g',-3,0);if(q===0)dot('g',4,0)}
+   stamp(bpos-(side?1:2),-2,side?['yg','ub','yb','gb']:['yuuuy','ymmtg','ytmmg','gyyyg'])
+ })
+}
+function gorget(pic,o){
+ const {view:q,mirror:m,cx,cy}=o
+ const c=[0,5,8,2,0][q]
+ layer(pic,cx,cy,m,0,({poly,line,row,dot,stamp})=>{
+    if(q===2){
+      poly('d',-9,-20,9,-18,9,-13,6,-11,0,-15,-7,-14,-12,-10,-10,-16)
+      poly('r',-8,-20,3,-18,9,-16,8,-13,0,-16,-7,-16,-11,-13)
+      line('c',-9,-17,-6,-18,1,-17,8,-15)
+      line('f',-7,-19,-3,-19)
+      return
+    }
+    const back=q>=3
+    const a=back?-11:-10, z=back?10:10, e=back?-9:-11
+    poly('k',a,-19,-6,-22,7,-22,z,-19,z,-16,c+2,e,c-1,e,a,-15)
+    poly('r',a,-19,-6,-21,7,-21,z,-19,z,-16,c+2,e-1,c-2,e-1,a,-16)
+    line('d',a+1,-17,c-2,e-2,c+1,e-2,z,-17)
+    line('c',a,-19,c-1,e-4,c+1,e-4,z,-19)
+    line('c',a+2,-17,c-2,e-1,c+1,e-1,z,-16)
+    line('f',a+2,-18,c-2,e-2,c,e-2)
+    line('d',a+1,-19,c-2,e-5,c+2,e-5,z-1,-20)
+    if(back){
+      line('k',-7,-20,c-2,-17,c+2,-17,7,-19)
+      line('f',-6,-18,c-1,-16,c+2,-16)
+    }
+ })
+ if(q<=1)for(const i of [-1,1]){
+   layer(pic,cx+(i===-1?(q===1?-6:-8):q===1?10:8)*m,cy-16,m,q===1&&i===1?1:0,({stamp})=>stamp(-1,-1,['.uy.','uyyg','yygg','.gb.']))
+ }
+}
+
+// Each directional pose draws its own articulated parts. An optional offset is local to a particular joint.
+return actor(({d:direction,f,layers,pin,pose})=>{
+ const o=makePose(direction,f),[a,b]=o.limbs,q=o.view
+ pin("waist",o.cx,o.cy);pin("neck",o.cx,o.cy-16)
+ for(const l of o.limbs){
+  const side=l.side===1?"left":"right"
+  for(const [label,x,y] of [["Shoulder","sx","sy"],["Elbow","ex","ey"],["Hand","hx","hy"],["Hip","hipX","hipY"],["Knee","kneeX","kneeY"],["Foot","shoeX","shoeY"]]){
+   const key=side+label,[dx,dy]=pose[key]??[0,0]
+   l[x]+=R(dx);l[y]+=R(dy);pin(key,l[x],l[y])
+  }
+ }
+ if(q<=2)mantle(layers[0],o)
+ leg(layers[1],o,a);leg(layers[2],o,b)
+ if(q>0&&q<4)arm(layers[3],o,a)
+ body(layers[4],o)
+ if(q>=3)mantle(layers[5],o)
+ if(q===0||q===4)arm(layers[6],o,a)
+ if(q===0||q===4){arm(layers[8],o,b);gorget(layers[9],o)}
+ else{gorget(layers[7],o);arm(layers[8],o,b)}
+ helm(layers[10],o)
+
+ if(f>=0){
+  const foot=o.limbs.find(l=>l.k<6)
+  const dx=o.fx*4*f,dy=o.fz*.34*4*f
+  return {direction:directions[direction],frame:f,stance:foot.side===1?'left':'right',
+    plantedAnchor:[X+foot.shoeX,Y+1+foot.floor],travel:[R(dx),R(dy)]}
+ }
+
+})
+
+})()
+})()
+const el=id=>document.getElementById(id)
+const dirs=model.directions,labels=['Front','Front right','Right','Back right','Back','Back left','Left','Front left']
+const message=el('message'),initialMessage=message.textContent
+let view=0,colors={}
+const boxes={},fields={},thumbs=[]
+const nice=k=>k.replaceAll('-',' ')
+document.title=el('name').textContent=model.name
+function choose(n){view=(n+8)%8;paint()}
+function opts(){
+ const solo=el('solo').value
+ return {hide:model.parts.filter(k=>solo?k!==solo:!boxes[k].checked),palette:colors}
+}
+function draw(context,i,x=0,y=0){
+ const p=model.render(dirs[i],'views',0,opts())
+ context.putImageData(new ImageData(p.rgba,96,96),x,y)
+ return p.rgba.some((v,j)=>j%4===3&&v)
+}
+function paint(){
+ const visible=draw(el('hero').getContext('2d'),view)
+ el('info').textContent=dirs[view]+'  /  '+labels[view]+(visible?'':' · Hidden')
+ let any=false
+ thumbs.forEach(({button,ctx},i)=>{button.setAttribute('aria-pressed',String(i===view));if(draw(ctx,i))any=true})
+ el('save').disabled=!any
+ el('single').disabled=!visible
+}
+dirs.forEach((d,i)=>{
+ const button=document.createElement('button'), c=document.createElement('canvas')
+ c.width=c.height=96;button.title=labels[i];button.setAttribute('aria-label',labels[i]);button.append(c,d);button.onclick=()=>choose(i)
+ el('angles').append(button);thumbs.push({button,ctx:c.getContext('2d')})
+})
+for(const [k,hex] of Object.entries(model.palette)){
+ const input=document.createElement('input');input.type='color';input.value=hex;input.title=k+' · '+hex
+ input.setAttribute('aria-label','Swatch '+k);input.onfocus=input.onmouseenter=()=>el('color').textContent=input.value
+ input.oninput=()=>{colors[k]=input.value;input.title=k+' · '+input.value;el('color').textContent=input.value;paint()}
+ fields[k]=input;el('swatches').append(input)
+}
+for(const k of model.parts){
+ const box=document.createElement('input'),label=document.createElement('label')
+ box.type='checkbox';box.checked=true;label.append(box,nice(k));boxes[k]=box;el('layers').append(label)
+ box.onchange=()=>{el('solo').value='';paint()}
+ el('solo').add(new Option(nice(k),k))
+}
+el('solo').onchange=paint
+el('bg').onchange=()=>el('stage').className='stage '+el('bg').value
+el('all').onclick=()=>{el('solo').value='';for(const b of Object.values(boxes))b.checked=true;paint()}
+function applyEdits(data){
+ if(!data||!Array.isArray(data.hide)||!data.hide.every(k=>model.parts.includes(k))||
+    !data.palette||typeof data.palette!=='object'||Array.isArray(data.palette)||
+    !Object.entries(data.palette).every(([k,v])=>Object.hasOwn(model.palette,k)&&typeof v==='string'&&/^#[a-f0-9]{6}$/i.test(v)))throw Error('Wrong format')
+ colors={...data.palette};el('color').textContent='';el('solo').value=''
+ for(const [k,v] of Object.entries({...model.palette,...colors})){fields[k].value=v;fields[k].title=k+' · '+v}
+ for(const k of model.parts)boxes[k].checked=!data.hide.includes(k)
+ paint()
+}
+el('reset').onclick=()=>{applyEdits({palette:{},hide:[]});message.textContent=initialMessage}
+el('load').onclick=()=>el('file').click()
+el('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return
+ try{
+  if(file.size>16384)throw Error('Too large')
+  applyEdits(JSON.parse(await file.text()));message.textContent='Edits loaded.'
+ }catch{message.textContent='Choose an edits.json saved for this character.'}
+ e.target.value=''
+}
+function download(name,blob){
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name
+ document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+function exportSheet(){
+ const out=document.createElement('canvas');out.width=384;out.height=192
+ const ctx=out.getContext('2d')
+ dirs.forEach((d,i)=>draw(ctx,i,i%4*96,Math.floor(i/4)*96))
+ return out
+}
+el('save').onclick=()=>exportSheet().toBlob(b=>download('Character-Sheet.png',b))
+el('single').onclick=()=>el('hero').toBlob(b=>download(dirs[view]+'.png',b))
+el('options').onclick=()=>download('edits.json',new Blob([JSON.stringify(opts(),null,2)],{type:'application/json'}))
+document.addEventListener('keydown',e=>{
+ if(e.target.matches('input,select')||e.ctrlKey||e.metaKey||e.altKey)return
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();choose(view+(e.key==='ArrowLeft'?-1:1))}
+})
+paint()
+if(location.search.includes('instrument=hero')){
+ let canvas=el('hero');document.body.append(canvas)
+ const css=document.createElement('style');css.textContent='body>*:not(#hero){display:none!important}body{display:grid;place-items:center;height:100dvh;background:radial-gradient(#473156,#19152a)}#hero{height:min(93vh,90vw);width:auto;image-rendering:pixelated;cursor:pointer}';document.head.append(css)
+ let timer=matchMedia('(prefers-reduced-motion:reduce)').matches?null:setInterval(()=>choose(view+1),620)
+ canvas.onclick=()=>{clearInterval(timer);choose(view+1)}
+}
+</script><script id="s02-locale">(()=>{
+ const lang=new URLSearchParams(location.search).get('lang'),fa=lang==='fa',en=lang==='en'
+ if(!fa&&!en)return
+ const rtl=document.documentElement.lang==='fa'
+ if(fa&&rtl||en&&!rtl){document.documentElement.lang=lang;return}
+ const v=location.pathname.includes('virtual.html')
+ const dict=new Map()
+ const norm=k=>k.trim().replace(/\s+/g,' ').toLowerCase()
+ for(const [a,b] of [["Free Drive", "رانندگی آزاد"], ["Race / 2 laps", "مسابقه / دو دور"], ["Time Attack", "رکورد زمان"], ["Drift Challenge / 90s", "چالش دریفت / ۹۰ ثانیه"], ["Mountain Descent", "پایین آمدن از کوه"], ["Scenic Journey", "مسیر تماشایی"], ["Garage", "گاراژ"], ["Photo Mode", "حالت عکس"], ["Settings", "تنظیمات"], ["Showcase", "نمایش"], ["Resume", "ادامه"], ["Continue · saved drive", "ادامهٔ رانندگی ذخیره‌شده"], ["Restart", "شروع دوباره"], ["Return to bridge", "بازگشت به پل"], ["Back", "بازگشت"], ["Remap keys", "تغییر کلیدها"], ["Graphics", "گرافیک"], ["Low", "پایین"], ["Medium", "متوسط"], ["High", "زیاد"], ["Ultra", "بسیار زیاد"], ["Cinematic", "سینمایی"], ["Weather", "هوا"], ["Sunset", "غروب"], ["Clear", "صاف"], ["Mist", "مه"], ["Cloudy", "ابری"], ["Rain", "باران"], ["Storm", "طوفان"], ["Blue hour", "گرگ‌ومیش"], ["Night", "شب"], ["Day", "روز"], ["Automatic", "خودکار"], ["Adaptive size", "اندازهٔ تطبیقی"], ["Traffic", "ترافیک"], ["Steering", "فرمان"], ["Traction", "کشش"], ["Stability", "پایداری"], ["Drift assist", "کمک دریفت"], ["Sensitivity", "حساسیت"], ["Dead zone", "ناحیهٔ مرده"], ["Engine", "موتور"], ["Music", "موسیقی"], ["Environment", "محیط"], ["Pearl white", "سفید صدفی"], ["Midnight blue", "آبی شب"], ["Sakura rose", "صورتی"], ["Original", "اصلی"], ["Flip GLB", "وارونه کردن مدل"], ["Import GLB", "ورود مدل"], ["Replay", "بازپخش"], ["Find three ancient cores. Reach the Gate of Dawn", "سه هستهٔ باستانی را پیدا کن و به دروازهٔ سپیده‌دم برس"], ["before the sandstorm swallows the valley.", "پیش از آنکه طوفان شن دره را ببلعد."], ["Start engine ▶", "شروع رانندگی ▶"], ["Start engine", "شروع رانندگی"], ["Drive again", "رانندگی دوباره"], ["Try again", "دوباره"], ["Storm arrival", "رسیدن طوفان"], ["Drive", "رانندگی"], ["Drift", "دریفت"], ["Recover", "بازگردانی"], ["Target", "هدف"], ["Lights", "چراغ‌ها"], ["Audio", "صدا"], ["Pause", "مکث"], ["Paused", "توقف"], ["Play", "پخش"], ["Gallery", "گالری"], ["Blind review", "داوری بدون نام"], ["After cleanup", "پس از اصلاح"], ["First pass", "اجرای اول"], ["Native", "اندازهٔ اصلی"], ["Full", "کامل"], ["Save frame", "ذخیرهٔ قاب"], ["Play 3 loops", "پخش سه دور"], ["Next film →", "فیلم بعدی ←"], ["Mounted walk", "حرکت سوار"], ["Slow walk", "گام آهسته"], ["Pose", "حالت"], ["Rest", "استراحت"], ["Speed", "سرعت"], ["Standing", "ایستاده"], ["Walking", "راه رفتن"], ["Walk", "قدم"], ["Direction", "جهت"], ["Backdrop", "پس‌زمینه"], ["Trail", "مسیر"], ["Dark", "تیره"], ["Light", "روشن"], ["Blind test", "مقایسهٔ بی‌نام"], ["Hoof marks", "رد سُم"], ["How to read this comparison", "راهنمای مقایسه"], ["Space to play or pause · ← → to step", "فاصله برای پخش و مکث، جهت‌ها برای حرکت قاب‌به‌قاب"], ["Front", "روبه‌رو"], ["Front right", "جلو راست"], ["Front left", "جلو چپ"], ["Back right", "عقب راست"], ["Back left", "عقب چپ"], ["Right", "راست"], ["Left", "چپ"], ["Palette", "رنگ‌ها"], ["Select a color to change it across all views.", "رنگی را انتخاب کن تا در همهٔ جهت‌ها تغییر کند."], ["Layers", "لایه‌ها"], ["Show all", "نمایش همه"], ["Reset edits", "بازنشانی تغییرها"], ["Full character", "شخصیت کامل"], ["Inspect one part", "بررسی یک بخش"], ["Checkerboard", "شطرنجی"], ["Save sheet", "ذخیرهٔ برگه"], ["Save view", "ذخیرهٔ نما"], ["Load edits", "بارگذاری تغییرها"], ["Save edits", "ذخیرهٔ تغییرها"], ["Eight directions per character 96 x 96 pixels", "هر شخصیت در هشت جهت، ۹۶ در ۹۶ پیکسل"], ["Select a character to open the offline editor. Choose View sheet to inspect all eight angles together.", "برای ویرایش روی شخصیت بزن. برای دیدن هشت زاویه، برگه را باز کن."], ["View sheet", "نمای برگه"], ["Products", "محصولات"], ["2D mockups", "مدل دوبعدی"], ["3D mockups", "مدل سه‌بعدی"], ["Pricing", "قیمت‌گذاری"], ["Log in", "ورود"], ["Try it free", "آزمایش رایگان"], ["Convert your 2D", "طرح دوبعدی را"], ["Designs to 3D", "سه‌بعدی کن"], ["Select one of our blanks, add your designs, and export.", "لباسی انتخاب کن، طرح را اضافه کن و خروجی بگیر."], ["Free", "رایگان"], ["Free to try", "آزمایش رایگان"], ["New", "تازه"], ["Customize", "طراحی"], ["All", "همه"], ["Saved", "ذخیره‌ها"], ["Favorites", "پسندیده‌ها"], ["T-Shirts", "تی‌شرت‌ها"], ["Hoodies", "هودی‌ها"], ["Design", "طراحی"], ["Look", "ظاهر"], ["Motion", "حرکت"], ["Camera", "دوربین"], ["Fabric", "پارچه"], ["Export", "خروجی"], ["Garment", "لباس"], ["Label", "برچسب"], ["Upload design", "بارگذاری طرح"], ["Upload image", "بارگذاری تصویر"], ["More", "بیشتر"], ["None", "بدون"], ["Puff", "برجسته"], ["Embroidery", "گلدوزی"], ["Left sleeve", "آستین چپ"], ["Right sleeve", "آستین راست"], ["Neck rib", "یقه"], ["Background", "زمینه"], ["Color", "رنگ"], ["Reset", "بازنشانی"], ["Shadow", "سایه"], ["All patterns", "همهٔ نقش‌ها"], ["Arched", "طاق"], ["Sash", "قاب"], ["Blind", "کرکره"], ["Palm", "نخل"], ["Strength", "شدت"], ["Strong", "زیاد"], ["More options", "گزینه‌های بیشتر"], ["Default", "پیش‌فرض"], ["Static", "ثابت"], ["Waves", "موج"], ["Slow", "آهسته"], ["Normal", "معمولی"], ["Fast", "سریع"], ["Play knit", "نمایش بافت"], ["Knits the garment into view, once.", "بافت لباس را یک بار نمایش می‌دهد."], ["Knit speed, Knit style", "سرعت و روش بافت"], ["View", "نما"], ["Rotation", "چرخش"], ["Zoom", "بزرگ‌نمایی"], ["Horizontal position", "موقعیت افقی"], ["Vertical position", "موقعیت عمودی"], ["Auto rotate", "چرخش خودکار"], ["Rotation speed", "سرعت چرخش"], ["Reset camera", "بازنشانی دوربین"], ["Drag to rotate. Scroll to zoom. Hold Shift and drag to pan.", "برای چرخاندن بکش. با پیمایش بزرگ کن و برای جابه‌جایی، شیفت را بگیر و بکش."], ["Cotton jersey", "نخی"], ["Piqué", "پیکه"], ["Fleece", "پشمی"], ["Twill", "کج‌راه"], ["Texture", "بافت"], ["Off", "خاموش"], ["Subtle", "ملایم"], ["Wash", "شست‌وشو"], ["Vintage", "کهنه"], ["Format", "قالب"], ["Video", "فیلم"], ["Aspect ratio", "نسبت تصویر"], ["Resolution", "وضوح"], ["Transparent background", "زمینهٔ شفاف"], ["Studio gradient", "سایه‌روشن"], ["Download PNG", "دریافت PNG"], ["Download JPG", "دریافت JPG"], ["Download video", "دریافت فیلم"], ["Download", "دریافت"], ["Local workspace", "فضای کار محلی"], ["This copy runs locally without a cloud account. Use Save design to keep this project in your current browser.", "این نسخه محلی است. برای نگهداری در مرورگر، ذخیرهٔ طرح را بزن."], ["This local edition includes all blanks, the design tools and unlimited image exports. No subscription or payment is needed.", "همهٔ لباس‌ها، ابزارها و خروجی عکس بدون پرداخت در دسترس‌اند."], ["Open the studio", "ورود به کارگاه"], ["Open the sample design", "باز کردن طرح آماده"], ["Close", "بستن"], ["Undo", "برگشت"], ["Redo", "تکرار"], ["Remove", "حذف"], ["Delete", "پاک کردن"], ["Duplicate", "کپی لایه"], ["Add text", "افزودن متن"], ["Text", "نوشته"], ["Draw", "طراحی دستی"], ["Upload", "بارگذاری"], ["Cancel", "انصراف"], ["Apply", "اعمال"], ["Done", "انجام شد"], ["Erase", "پاک کردن"], ["▷ Grow", "▷ رشد"], ["↻ Turn", "↻ چرخش"], ["Tap soil to plant", "برای کاشت روی خاک بزن"], ["Build a terrarium", "ساخت باغ شیشه‌ای"], ["A tiny wild.", "طبیعت کوچک"], ["Start with a $32 moss bed. Pick a miniature, then a patch of ground.", "از بستر خزهٔ ۳۲ دلاری شروع کن. یک گیاه و جای آن را انتخاب کن."], ["Growth study", "بررسی رشد"], ["Illustrative growth · clay caps stay small.", "رشد نمایشی است. قارچ‌های سفالی کوچک می‌مانند."], ["Save layout ↓", "ذخیرهٔ چیدمان ↓"], ["Pull the chain / tap a charm to remove", "زنجیر را بکش و برای حذف روی آویز بزن"], ["Shake it ↝", "تکان بده ↝"], ["Mix your chain", "انتخاب آویز"], ["Undo last", "برگرداندن قبلی"], ["Add to bag", "افزودن به سبد"], ["Drag to rotate / scroll to dim", "برای چرخش بکش و برای کم کردن نور پیمایش کن"], ["Rotate ↻", "چرخش ↻"], ["Scroll to climb ↑", "پیمایش برای بالا رفتن ↑"], ["Drag ink / wheel to bend", "رنگ را بکش و با چرخ ماوس خم کن"], ["Make it misbehave.", "رنگ را از خط بیرون ببر"], ["Your headline", "عنوان دلخواه"], ["Ink pair", "جفت رنگ"], ["Distortion", "اعوجاج"], ["Edition", "نسخه"], ["File", "فایل"], ["Proof ↓", "نمونه ↓"], ["Wave", "موج"], ["Orbit", "مدار"], ["Cut", "برش"], ["Checkout", "تکمیل سفارش"], ["Your bag", "سبد خرید"], ["Bag", "سبد"], ["Subtotal", "جمع جزء"], ["Total", "جمع"], ["Continue", "ادامه"], ["Continue shopping", "ادامهٔ خرید"], ["Place order", "ثبت سفارش"], ["Quantity", "تعداد"], ["Empty bag", "خالی کردن سبد"], ["Cannon shots", "شلیک توپ"], ["Crimson", "سرخ"], ["Ivory", "عاجی"], ["The Last Watch", "آخرین نگهبانی"], ["Film with music · fixed camera", "فیلم با موسیقی · دوربین ثابت"], ["Bell district · 3D", "محلهٔ ناقوس‌ها · سه‌بعدی"], ["Two districts · 3D", "دو محله · سه‌بعدی"], ["Camera B · Courtyard", "دوربین B · حیاط"], ["Camera A · Gate", "دوربین A · دروازه"], ["Landscape", "منظره"], ["3D characters", "شخصیت‌ها · سه‌بعدی"], ["Render comparison · stills", "مقایسهٔ رندر · تصاویر ثابت"], ["Real-time render · recorded", "رندر هم‌زمان · از پیش ضبط‌شده"], ["Armour · four methods", "زره‌ها · چهار روش"], ["Silhouettes", "سایه‌نماها"], ["Architecture slider", "تغییر معماری · کشویی"], ["Light and layout", "نور و چیدمان"], ["Motion · keys", "حرکت · کلیدها"], ["3D motion test", "آزمون حرکت · سه‌بعدی"], ["Start", "شروع"], ["Return", "بازگشت"], ["Bow", "سر فرود آوردن"], ["Kneel", "زانو زدن"], ["Offering", "پیشکش"], ["No weapon or shield", "بدون سلاح و سپر"], ["Cold light", "نور سرد"], ["No ink", "بدون جوهر"], ["Reset view", "بازنشانی نما"], ["Native size", "اندازهٔ اصلی"], ["Final film · 24 fps", "فیلم نهایی · ۲۴ فریم در ثانیه"], ["Film file", "فایل فیلم"], ["Previous", "قبلی"], ["Next", "بعدی"], ["Ash Gate", "دروازهٔ خاکستر"], ["Drag to rotate", "چرخش با کشیدن"], ["Right-drag to pan", "جابه‌جایی با راست‌کلیک و کشیدن"], ["Wheel to zoom", "زوم با چرخ ماوس"], ["Final view", "نمایش نهایی"], ["3D tour", "گشت سه‌بعدی"], ["Armoury", "زره‌خانه"], ["Scale and pixel", "مقیاس و پیکسل"], ["Private reference", "مرجع خصوصی"], ["Selected view", "نمای انتخابی"], ["Time", "زمان"], ["Horizontal / vertical", "افقی / عمودی"], ["Hide tools", "بدون ابزار"], ["Fullscreen", "تمام‌صفحه"], ["Three versions in sync", "مقایسهٔ هم‌زمان سه نسخه"], ["Previous frame", "فریم قبل"], ["Next frame", "فریم بعد"], ["A sound on", "صدای A روشن"], ["A sound off", "صدای A خاموش"], ["Jump to approximate time", "پرش به زمان تقریبی"], ["Dismount", "پیاده شدن"], ["Steps", "قدم‌ها"], ["Handoff", "تحویل بسته"], ["Ending", "پایان‌بندی"], ["Stop", "توقف"], ["Gate", "دروازه"], ["Courtyard", "حیاط"], ["Horizontal view", "نمای افقی"], ["Overhead", "بالاسری"], ["Reverse", "معکوس"], ["Entire area", "کل منطقه"], ["15-second film", "فیلم ۱۵ ثانیه‌ای"], ["Final film • 24 fps", "فیلم نهایی • ۲۴ فریم در ثانیه"], ["Original world of test 06", "جهان اصلی تست ۰۶"], ["Three moving figures", "سه اندام در حرکت"], ["Nine guards", "نه نگهبان"], ["Four render paths", "چهار مسیر رندر"], ["Drag to rotate, right-drag to move, scroll to zoom", "کشیدن برای گردش، راست‌کلیک و کشیدن برای جابه‌جایی، چرخ ماوس برای زوم"], ["Oversized Hanging T-Shirt", "تی‌شرت آزاد آویزان"], ["Follow the turquoise beacons", "چراغ‌های فیروزه‌ای را دنبال کن"], ["The split spire", "برج شکافته"], ["A vertical tasting / loose leaf tea", "چشیدن چای در ارتفاع‌های مختلف"], ["Independent editions / Print lab", "چاپ مستقل / آزمایشگاه چاپ"], ["Left leg", "پای چپ"], ["Right leg", "پای راست"], ["Left arm", "دست چپ"], ["Right arm", "دست راست"], ["Torso", "بالاتنه"], ["Cape", "شنل"], ["Body", "بدن"], ["Head", "سر"], ["Sword", "شمشیر"], ["Shield", "سپر"], ["Checker", "شطرنجی"], ["Skin", "پوست"], ["Hair", "مو"], ["Export PNG", "خروجی PNG"], ["Front view", "نمای روبه‌رو"], ["Back view", "نمای پشت"], ["Reset pose", "حالت اولیه"], ["No selection", "بدون انتخاب"], ["Save changes", "ذخیرهٔ تغییرات"], ["Rewind", "بازگشت به آغاز"], ["Previous pose", "حالت قبلی"], ["Next pose", "حالت بعد"], ["Finish", "پایان"], ["Press to start", "برای شروع بزن"], ["SALT QUARTER", "محلهٔ نمک"], ["SUNKEN ORRERY", "افلاک‌نمای فرورفته"], ["GATE OF DAWN", "دروازهٔ سپیده"], ["KHARRA VALLEY / 07", "درهٔ خارا / ۰۷"], ["ISLAND ROADS", "جاده‌های جزیره"], ["Oversized T-Shirt", "تی‌شرت آزاد"], ["Walking T-Shirt", "تی‌شرت در حرکت"], ["Knit", "بافت"], ["Walking Hoodie", "هودی در حرکت"], ["Women’s T-Shirt", "تی‌شرت زنانه"], ["Women’s Oversized T-Shirt", "تی‌شرت آزاد زنانه"], ["Women’s Cropped T-Shirt", "نیم‌تنهٔ زنانه"], ["Vest", "جلیقه"], ["Men’s Hoodie", "هودی مردانه"], ["Men’s Sweatshirt", "سویشرت مردانه"], ["Men’s Sweatpants", "شلوار ورزشی مردانه"], ["Cropped, Boxy T-Shirt", "تی‌شرت کوتاه و چهارگوش"], ["Classic T-Shirt", "تی‌شرت کلاسیک"], ["Oversized Hoodie", "هودی آزاد"], ["Hanging Hoodie", "هودی آویزان"], ["The browser could not encode the export.", "مرورگر نتوانست فایل خروجی را بسازد."], ["Image export could not finish in this browser.", "ذخیرهٔ تصویر در این مرورگر کامل نشد."], ["This browser cannot record video. PNG and JPG are available.", "در این مرورگر می‌توانی به‌جای فیلم، خروجی PNG و JPG بگیری."], ["Video encoding stopped. Try a smaller resolution.", "ذخیرهٔ فیلم متوقف شد. اندازهٔ کوچک‌تری انتخاب کن."], ["Could not render the next frame.", "ساخت قاب بعدی ممکن نشد."], ["This browser could not start the video export.", "مرورگر نتوانست ضبط ویدیو را آغاز کند."], ["Cape Behind", "شنل پشتی"], ["Leg Far", "پای دور"], ["Leg Near", "پای نزدیک"], ["Arm Behind", "بازوی پشتی"], ["Cape Over", "شنل رویی"], ["Arm Other", "بازوی دیگر"], ["Collar Behind", "یقهٔ پشت"], ["Arm Near", "بازوی نزدیک"], ["Collar Over", "روی یقه"], ["Helmet", "کلاه‌خود"], ["Save 8-view sheet", "ذخیرهٔ برگهٔ هشت جهت"], ["PNGs keep transparency. Save edits keeps colors and layer choices in a small JSON file.", "تصویر PNG شفافیت را نگه می‌دارد. انتخاب رنگ‌ها و لایه‌ها با ذخیرهٔ تغییرات در یک فایل کوچک JSON ثبت می‌شود."], ["Use ← and → to switch views. Hidden parts can be fully covered in some directions.", "با کلیدهای چپ و راست نما را تغییر بده. بعضی قطعه‌ها در جهت‌های خاص کاملاً پشت بقیه پنهان می‌شوند."], ["96 × 96 px per view", "۹۶ در ۹۶ پیکسل برای هر نما"], ["SLOW RIDE / MOTION STUDY", "سواری آهسته / بررسی حرکت"], ["ORIGINAL KNIGHT / CHOOSE A VIEW", "شوالیهٔ اصلی / جهت را انتخاب کن"], ["160 × 144 px · 70 ms per frame · 1.40 s loop", "۱۶۰ در ۱۴۴ پیکسل، هر قاب ۷۰ میلی‌ثانیه و هر دور ۱٫۴ ثانیه"], ["Honey, ripe pear and toasted rice. A soft green tea for slow mornings.", "چای سبز ملایم با طعم عسل، گلابی رسیده و برنج برشته، برای صبح‌های آرام."], ["Stone fruit with a smoky finish. A rolled, medium-roast oolong.", "چای اولانگ پیچیده با برشتگی متوسط و طعم میوه‌های هسته‌دار و ته‌مزهٔ دودی."], ["Jasmine, melon and fresh hay. A delicate silver-tip white tea.", "چای سفید لطیف با جوانه‌های نقره‌ای و رایحهٔ یاس، خربزه و علف تازه."], ["Valley", "دره"], ["Ridge", "خط‌الرأس"], ["Cloud", "ابر"], ["No. 01 / Table luminaire", "شمارهٔ ۰۱ / چراغ رومیزی"], ["A folded canopy above a turned basalt foot. Ø 38 × 42 cm.", "سایه‌بان تاشده روی پایهٔ بازالتی تراش‌خورده. قطر ۳۸ و ارتفاع ۴۲ سانتی‌متر."], ["A paper moon balanced on a single disc. Ø 30 × 35 cm.", "ماه کاغذی روی یک صفحهٔ گرد. قطر ۳۰ و ارتفاع ۳۵ سانتی‌متر."], ["Two fluted shells sharing a spine. Ø 28 × 48 cm.", "دو پوستهٔ شیاردار روی یک ستون. قطر ۲۸ و ارتفاع ۴۸ سانتی‌متر."], ["Hang loose", "آزاد آویزان کن"], ["Bloom", "شکوفه"], ["Lucky", "بخت"], ["Flash", "برق"], ["Iris", "زنبق"], ["Heart", "قلب"], ["Nine small stories", "نُه قصهٔ کوچک"], ["The brass meridian", "نصف‌النهار برنجی"], ["Not asleep", "هنوز بیدار"], ["The last lamp", "آخرین چراغ"], ["Zenith", "اوج"], ["The last ferry", "آخرین قایق"], ["Wild thyme", "آویشن وحشی"], ["The long noon", "ظهر طولانی"], ["The visitor", "مهمان"], ["Borrowed seconds", "ثانیه‌های قرضی"], ["Observatory", "رصدخانه"], ["Greenhouse", "گلخانه"], ["Clock", "ساعت"], ["Score this cut", "به این برداشت امتیاز بده"], ["Reviewer 1", "ارزیاب ۱"], ["Reviewer 2", "ارزیاب ۲"], ["1 needs a redraw · 3 needs visible fixes", "۱ نیاز به بازطراحی، ۳ نیاز به اصلاح محسوس"], ["4 minor polish · 5 ready to use", "۴ اصلاح جزئی، ۵ آمادهٔ استفاده"], ["Composition", "ترکیب‌بندی"], ["Color and light", "رنگ و نور"], ["Material detail", "جزئیات جنس سطوح"], ["Silhouette", "شکل کلی پیکره"], ["Movement", "حرکت"], ["Emotional clarity", "وضوح احساس"], ["The fixed parts stay put", "اجزای ثابت نمی‌لرزند"], ["The contact looks convincing", "تماس باورپذیر است"], ["The loop joins cleanly", "آغاز و پایان درست به هم می‌رسند"], ["Record score", "ثبت امتیاز"], ["Export CSV", "خروجی CSV"], ["Scores stay in this browser. Export a copy before closing.", "امتیازها در همین مرورگر می‌مانند. قبل از خروج یک نسخه بگیر."], ["Look at the drawing", "دیدن طرح"], ["Try Native to check the silhouette at 320 × 180. Use the arrow keys to step, Space to pause and Full for a closer look. Save frame exports the current drawing at 4×. Switch passes to compare the same moment.", "در اندازهٔ اصلی ۳۲۰ در ۱۸۰ پیکسل، پیکره را بررسی کن. با کلیدهای جهت هر قاب را ببین و با فاصله مکث کن. برای بررسی دقیق، تمام‌صفحه را انتخاب کن. ذخیرهٔ قاب تصویری چهار برابر می‌سازد. با تغییر برداشت همان لحظه را مقایسه کن."], ["Keep the test blind", "ارزیابی بدون دیدن نام"], ["Choose a reviewer and select Blind review. Titles, notes and method are hidden. The pass stays visible. Watch three loops before scoring. Use a fresh reviewer profile for a second opinion. Export each profile separately.", "ارزیاب و حالت ناشناس را انتخاب کن. نام، یادداشت و روش پنهان می‌شوند و مرحلهٔ کار پیداست. سه بار حرکت را ببین و امتیاز بده. برای نظر دوم از حساب ارزیاب دیگر استفاده کن و خروجی هر کدام را جدا بگیر."], ["Decide what transfers", "انتخاب روش برای کار بعدی"], ["A cut qualifies when all six marks reach 4 and all three visual checks pass. Look for two qualifying starts per brief. Compare both reviews and discuss disagreements before accepting any brief.", "هر شش امتیاز باید دست‌کم ۴ باشند و سه بررسی تصویری تأیید شوند. برای هر موضوع دست‌کم دو اجرای قابل قبول پیدا کن. قبل از پذیرش، نتیجهٔ دو ارزیابی و علت اختلاف‌ها را بررسی کن."], ["Piixeller · Pilot 01 · Silent loops · All artwork embedded", "پیکسلر، آزمایش اول، حلقه‌های بی‌صدا، با تمام تصاویر"], ["9 designs · 2 passes · 120 drawings per cut", "۹ طرح، ۲ مرحله، ۱۲۰ قاب در هر برداشت"], ["Choose all six scores first.", "ابتدا هر شش امتیاز را مشخص کن."], ["Unchecked items count as failed checks.", "موارد بدون تیک پذیرفته نمی‌شوند."], ["Record a score before exporting.", "قبل از خروجی، امتیاز را ثبت کن."], ["Local saving is unavailable. Export your scores before closing.", "ذخیرهٔ محلی در دسترس نیست. پیش از خروج از امتیازها خروجی بگیر."], ["Screening order", "ترتیب نمایش"], ["At noon, a caretaker lowers a canvas shade over a white telescope. Dust drifts through the remaining light.", "ظهر است. نگهبان سایه‌بان پارچه‌ای را روی تلسکوپ سفید پایین می‌آورد. غبار در نور باقی‌مانده حرکت می‌کند."], ["Look at the sleeve between the two tugs. The second ends in a blink. The glass turns blue as the shadow covers the barrel.", "بین دو کشش به آستین نگاه کن. کشش دوم با پلک زدن تمام می‌شود. وقتی سایه روی لوله می‌افتد شیشه آبی می‌شود."], ["The edge of the window crowds the face. The forearm changes apparent length through the pull.", "لبهٔ پنجره به صورت زیادی نزدیک است. هنگام کشیدن، طول ساعد متغیر به نظر می‌رسد."], ["At low tide a crab taps the glass of a floating greenhouse. A drop slides down inside as a reflection crosses its shell.", "هنگام جزر، خرچنگ به شیشهٔ گلخانهٔ شناور ضربه می‌زند. قطره‌ای از داخل سر می‌خورد و بازتابی از روی لاک عبور می‌کند."], ["The little flash at the claw travels through the pane. The crab follows a drop with its eyes. Watch the second pool of light move across the shell.", "برق کوچک کنار چنگال روی شیشه می‌دود. خرچنگ قطره را با چشم دنبال می‌کند. عبور لکهٔ دوم نور از روی لاک را ببین."], ["The eyes shut at impact. Glints compete with the claw, and the legs lack a clear surface to stand on.", "هنگام ضربه چشم‌ها بسته می‌شوند. درخشش‌ها حواس را از چنگال پرت می‌کنند و سطح زیر پا مشخص نیست."], ["A tiny insect winds a spring. The counterweight lifts, the insect leans away and the mechanism settles.", "حشره‌ای کوچک فنری را کوک می‌کند. وزنه بالا می‌رود، حشره به عقب خم می‌شود و حرکت سازوکار آرام می‌گیرد."], ["Follow the weight on the left. The firefly pulls in two stages and braces before letting the crank return. Its lantern lights the brass.", "وزنهٔ سمت چپ را دنبال کن. کرم شب‌تاب در دو مرحله می‌کشد و قبل از آزاد کردن دسته خودش را محکم نگه می‌دارد. نورش روی برنج می‌افتد."], ["The thinner wings and closer elbow make the pose harder to read. The long reach reduces the feeling of effort.", "بال باریک‌تر و آرنج نزدیک‌تر، تشخیص حالت را سخت کرده‌اند. دست بیش از حد دراز است و فشار حرکت کمتر حس می‌شود."], ["See where the fringe stops above the tube. The tiny keeper stays planted while the shade cuts across the floor and the eyepiece.", "ببین لبهٔ ریشه‌دار پرده کجای لوله متوقف می‌شود. پای نگهبان کوچک ثابت است و سایه از کف تا عدسی می‌گذرد."], ["The hanging handle moves against the grip. The canopy brushes the telescope and the ground gets little shade.", "دستهٔ آویزان در دست جابه‌جا می‌شود. سایه‌بان با تلسکوپ تماس دارد و روی زمین سایهٔ کمی می‌افتد."], ["The second tap coincides with a moving highlight. The orange light ties the roof to the water, but the small drop can disappear against the foliage.", "ضربهٔ دوم هم‌زمان با برق متحرک است. نور نارنجی سقف را به آب پیوند می‌دهد اما قطره میان برگ‌ها گم می‌شود."], ["The tap looks mitten-like. A support extends past the roof, and the birds reset abruptly.", "چنگال هنگام ضربه به دستکش شبیه شده. تکیه‌گاه از سقف بیرون زده و پرنده‌ها ناگهان به ابتدا برمی‌گردند."], ["The key compresses the coil and lifts the red weight. The pale sun makes it harder to separate the fast-moving wings from the sky.", "کلید، فنر را فشرده و وزنهٔ قرمز را بالا می‌برد. تشخیص حرکت سریع بال‌ها جلوی خورشید کم‌رنگ دشوارتر می‌شود."], ["The spring and the grip need more separation. The first meadow has few clusters of flowers.", "فنر و دسته باید فاصلهٔ بیشتری داشته باشند. در چمنزار اولیه دسته‌گل‌های کمی دیده می‌شود."], ["The scarf keeps moving when the hands stop. The same control darkens the white tube and sends a second shadow across the tiles.", "دست‌ها می‌ایستند و شال به حرکت ادامه می‌دهد. با همان حرکت، لولهٔ سفید تیره می‌شود و سایهٔ دیگری از روی کاشی‌ها می‌گذرد."], ["Watch the rope and the loose elbow. The white tube darkens, but the tiles stay bright.", "طناب و آرنج آزاد را ببین. لولهٔ سفید تیره می‌شود اما کاشی‌ها روشن می‌مانند."], ["After the second knock the moving patch of light crosses the back of the crab. The pale drop slips behind the sill.", "بعد از ضربهٔ دوم، نور روی پشت خرچنگ می‌لغزد. قطرهٔ روشن پشت لبهٔ پنجره می‌رود."], ["The eyes and tapping claw crowd one another. The faint drop is difficult to see among the leaves.", "چنگال به چشم‌ها خیلی نزدیک است. قطرهٔ کم‌رنگ میان برگ‌ها درست دیده نمی‌شود."], ["The moth holds two points along the handle. The trailing wing tilts as the weight rises and the body rocks back.", "شب‌پره دو نقطه از دسته را گرفته. با بالا رفتن وزنه بال عقبی خم می‌شود و بدن تاب می‌خورد."], ["The fist crosses the eye and the lifting cord ends above the mechanism. The motion is easy to see, but the connection is weak.", "مشت از روی چشم رد می‌شود و طناب بالای سازوکار تمام می‌شود. حرکت مشخص است اما اتصال محکم به نظر نمی‌رسد."], ["Play / pause", "پخش / مکث"], ["Start over", "از ابتدا"]])dict.set(norm(fa?a:b),fa?b:a)
+ function convert(s){
+ const k=norm(s)
+ if(fa&&location.pathname.endsWith('legion/Start.html')&&/^\d+ /.test(k))return s
+ if(fa&&location.pathname.includes('compare.html')&&['high','ultra'].includes(k))return s
+ if(fa&&k==='back'&&/character|legion|ride|walk|virtual/.test(location.pathname))return 'پشت'
+ let t=dict.get(k)
+ if(fa&&v&&!t&&s.includes('\n'))return s.split('\n').map(convert).join('\n')
+ if(fa&&v&&!t&&s.includes('· cut '))return s.replace('· cut ','· برش ')
+ if(!t&&fa){
+ if(k.startsWith('typical change '))return s.replace('Typical change','تغییر معمول').replace('End to start','از انتها به ابتدا').replace('Peak','بیشینه').replace(' at ',' در ').replace(' s. Counts cells changing by more than 16 brightness levels.',' ثانیه. خانه‌هایی با تغییر روشنایی بیشتر از ۱۶ سطح شمرده می‌شوند.')
+ if(k.includes(' of 9 scored for this pass'))return s.replace('of 9 scored for this pass','از ۹ امتیاز ثبت شده').replaceAll(' qualified',' پذیرفته').replace('Observatory','رصدخانه').replace('Greenhouse','گلخانه').replace('Clock','ساعت')
+ if(k.includes(' planted · '))return k.split(' planted · ')[0]+' کاشته شده · '+convert(k.split(' planted · ')[1])
+ if(k.includes(' / ')&&location.pathname.includes('held.html')&&/[a-z]{3}/i.test(k))return s.split('/').map(a=>dict.get(norm(a))||a.trim().replace(/loops/ig,'تکرار')).join(' / ')
+ if(k.endsWith(' ✓')&&dict.has(k.slice(0,-2)))return dict.get(k.slice(0,-2))+' ✓'
+ if(k.startsWith('study '))return k.replace('study ','بررسی ')
+ if(/^(\d+ × \d+ px)/.test(k))return k.replace('frames','قاب').replace('px','پیکسل').replace('ms','میلی‌ثانیه')
+ 
+ let n=k.match(/^(bag this kit|bag set|bag print|bag|day|frame|pine|daisy|cap|fern|add to bag)\s*([($\d].*)$/i)
+ if(n)t=({'bag this kit':'افزودن مجموعه','bag set':'افزودن مجموعه','bag print':'افزودن چاپ',bag:'سبد',day:'روز',frame:'قاب',pine:'کاج',daisy:'مینا',cap:'قارچ',fern:'سرخس','add to bag':'افزودن به سبد'})[n[1]]+' '+n[2]
+ if(!t&&/^(\d+\s+|[nsew]{1,2} \/ )/.test(k)){
+ const n=k.match(/^(\d+\s+|[nsew]{1,2} \/ )(.+)/)
+ if(n&&dict.has(n[2]))t=n[1].toUpperCase()+dict.get(n[2])
+ }
+ if(!t&&k.endsWith('px · short side'))t=k.replace('px · short side','پیکسل · ضلع کوتاه')
+ }
+ if(!t)return s
+ return s.replace(s.trim(),t)
+ }
+ document.documentElement.lang=lang
+ if(en)document.documentElement.dir='ltr'
+ let css=document.createElement('style');css.textContent=fa?'button,nav,label,a,select,option,small,[role=button]{letter-spacing:normal!important;font-family:Tahoma,system-ui,sans-serif!important} [lang=fa] #panel button{text-align:right}':'body,button,select{font-family:system-ui,sans-serif!important}';document.head.append(css)
+ function one(n){
+  if(n.nodeType!==3||!n.parentElement||n.length>360||n.parentElement.closest('style,script,textarea,code,svg,[contenteditable=true],#drive-pad,#local-save'))return
+  const s=n.data;if(!s.trim())return
+  let value=convert(s)
+  if(value!==s){if(n.parentElement.tagName==='OPTION'&&!n.parentElement.hasAttribute('value'))n.parentElement.value=s.trim();n.data=value}
+ }
+ function walk(n){
+ if(n.nodeType===3)return one(n)
+ if(n.nodeType!==1||n.matches('script,style,svg'))return
+ let w=document.createTreeWalker(n,NodeFilter.SHOW_TEXT)
+ while(w.nextNode())one(w.currentNode)
+ for(let b of n.querySelectorAll('[title],[aria-label],[placeholder]'))for(let k of ['title','aria-label','placeholder']){let s=b.getAttribute(k);if(s&&s!==convert(s))b.setAttribute(k,convert(s))}
+ }
+ walk(document.body)
+ new MutationObserver(a=>{for(let m of a){if(m.type==='characterData')one(m.target);else for(let n of m.addedNodes)walk(n)}}).observe(document.body,{subtree:true,characterData:true,childList:true})
+})()
+</script></html>
